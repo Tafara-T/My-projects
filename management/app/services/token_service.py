@@ -11,9 +11,6 @@ def generate_approval_token(
     payload_hash: str,
     expires_in_minutes: int = 5
 ) -> str:
-    """
-    Generates a short-lived, asymmetrically signed approval token.
-    """
     now = datetime.datetime.now(datetime.timezone.utc)
     exp = now + datetime.timedelta(minutes=expires_in_minutes)
     jti = str(uuid.uuid4())
@@ -30,10 +27,10 @@ def generate_approval_token(
         "iss": settings.APPROVAL_TOKEN_ISSUER,
     }
 
-    # Sign with EdDSA (Ed25519)
+    # Sign with HS256
     token = jwt.encode(
         claims,
-        settings.APPROVAL_TOKEN_PRIVATE_KEY,
+        settings.APPROVAL_TOKEN_SECRET,
         algorithm=settings.APPROVAL_TOKEN_ALGORITHM
     )
     

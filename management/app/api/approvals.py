@@ -8,6 +8,7 @@ from app.db.session import get_db
 from app.models.approval import ApprovalRequest
 from app.schemas.approval import ApprovalDecisionRequest, ApprovalResponse
 from app.services.token_service import generate_approval_token
+from app.services.nats_service import nats_publisher
 
 logger = structlog.get_logger()
 router = APIRouter(prefix="/approvals", tags=["approvals"])
@@ -47,13 +48,36 @@ async def decide_approval(
         approval_token = generate_approval_token(
             tenant_id=str(approval.tenant_id),
             agent_id=str(approval.agent_id),
-            idempotency_key=str(request_id), # Bind token to this specific request
+            idempotency_key=str(request_id),
             action=approval.requested_action,
             payload_hash=approval.payload_hash,
             expires_in_minutes=5
         )
         message = "Request approved. Use the provided token to retry the agent execution."
         logger.info("Approval token generated", request_id=str(request_id))
+        
+        # Trigger NATS policy update (simplified for v0.1)
+        # In a full system, you'd fetch the actual policy and publish it
+        await nats_publisher.publish_policy_update(
+            tenant_id=str(approval.tenant_id),
+            identity_id=str(approval.agent_id),
+            resource_type="approval_granted",
+            resource_name=str(request_id),
+            policy_data={
+                "allowed_actions": [approval.requested_action],
+                "requires_human_approval": False,
+                "requires_durable_audit": True,
+                "valid_until": "2026-12-31T23:59:59Z"
+            },
+            version=1
+        )
+    else:
+        # Trigger NATS revocation if rejected
+        await nats_publisher.publish_revocation(
+            tenant_id=str(approval.tenant_id),
+            identity_id=str(approval.agent_id),
+            version=1
+        )
 
     # 3. Update the database record
     update_stmt = (
@@ -68,7 +92,7 @@ async def decide_approval(
     await db.execute(update_stmt)
     await db.commit()
 
-    logger.info("Approval decision recorded", request_id=str(request_id), status=new_status)
+    logger.info("Approval decision recorded and NATS notified", request_id=str(request_id), status=new_status)
 
     return ApprovalResponse(
         approval_request_id=request_id,
