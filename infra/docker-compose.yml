@@ -1,0 +1,31 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: tafara
+      POSTGRES_PASSWORD: tafara_dev_password
+      POSTGRES_DB: tafara_v01
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tafara"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  nats:
+    image: nats:2.10-alpine
+    ports:
+      - "4222:4222" # Client connections
+      - "8222:8222" # Monitoring
+    command: ["-js", "-sd", "/var/lib/nats"] # Enable JetStream
+    volumes:
+      - natsdata:/var/lib/nats
+
+volumes:
+  pgdata:
+  natsdata:
