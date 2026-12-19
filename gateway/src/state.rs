@@ -7,6 +7,7 @@ use reqwest::Client;
 use crate::models::{CachedPolicy, ExecutionResult};
 use crate::audit_wal::AuditWal;
 
+#[allow(dead_code)]
 #[derive(Clone)]
 pub struct GatewayState {
     pub jwt_decoding_key: Arc<DecodingKey>,
@@ -15,6 +16,5 @@ pub struct GatewayState {
     pub consumed_jtis: Arc<Cache<uuid::Uuid, ()>>,
     pub idempotency_cache: Arc<Cache<String, ExecutionResult>>,
     pub audit_wal: Arc<AuditWal>,
-    pub http_client: Client, // For proxying tool calls
-    // pub tool_credentials: Arc<ToolCredentialStore>, // Omitted for brevity
+    pub http_client: Client,
 }

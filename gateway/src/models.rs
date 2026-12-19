@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use chrono::{DateTime, Utc};
 
+#[allow(dead_code)]
 #[derive(Debug, Deserialize)]
 pub struct AgentExecutionRequest {
     pub tool_name: String,
@@ -12,6 +13,7 @@ pub struct AgentExecutionRequest {
     pub approval_token: Option<String>,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Deserialize, Serialize)]
 pub struct AgentClaims {
     pub sub: String,
@@ -21,6 +23,7 @@ pub struct AgentClaims {
     pub iat: usize,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct CachedPolicy {
     pub allowed_actions: Vec<String>,
@@ -37,6 +40,7 @@ pub struct ExecutionResult {
     pub executed_at: DateTime<Utc>,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Deserialize, Serialize)]
 pub struct ControlPlaneMessage {
     pub version: u64,
@@ -66,6 +70,7 @@ pub struct PolicyData {
     pub valid_until: DateTime<Utc>,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Deserialize)]
 pub struct ControlPlaneClaims {
     pub jti: String,

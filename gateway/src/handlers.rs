@@ -6,19 +6,11 @@ use axum::{
 };
 use chrono::Utc;
 use jsonwebtoken::{decode, DecodingKey, Validation, Algorithm};
-use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::models::{AgentExecutionRequest, ExecutionResult};
+use crate::models::{AgentClaims, AgentExecutionRequest, ExecutionResult};
 use crate::state::GatewayState;
-
-#[derive(Deserialize)]
-struct AgentClaims {
-    sub: String,
-    tenant_id: String,
-    jti: String,
-}
 
 pub async fn execute_tool(
     State(state): State<GatewayState>,
