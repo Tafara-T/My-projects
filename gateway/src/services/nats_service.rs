@@ -61,7 +61,7 @@ async fn subscribe_to_updates(
         match data.msg_type {
             crate::models::MessageType::Update => {
                 if let Some(policy) = data.policy {
-                    let cache_key = format!("{}:{}:{}", data.tenant_id, data.identity_id, data.resource_type.as_deref().unwrap_or("unknown"));
+                    let cache_key = format!("{}:{}:{}", data.tenant_id, data.identity_id, data.resource_name.unwrap_or_default());
                     let cached_policy = crate::models::CachedPolicy {
                         allowed_actions: policy.allowed_actions,
                         requires_human_approval: policy.requires_human_approval,

@@ -17,7 +17,7 @@ pub async fn execute_tool(
     headers: HeaderMap,
     Json(req): Json<AgentExecutionRequest>,
 ) -> Response {
-    // 1. Inline JWT Validation (Bypasses custom extractor E0195 compiler bug)
+    // 1. Inline JWT Validation
     let auth_header = match headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) {
         Some(h) => h,
         None => return (StatusCode::UNAUTHORIZED, Json(json!({"error": "Missing authorization token"}))).into_response(),
@@ -48,7 +48,7 @@ pub async fn execute_tool(
         Err(_) => return (StatusCode::UNAUTHORIZED, Json(json!({"error": "Invalid agent_id"}))).into_response(),
     };
 
-    // 2. Check revocation (Fail fast)
+    // 2. Check revocation
     if state.revoked_identities.contains(&agent_id) {
         return (StatusCode::FORBIDDEN, Json(json!({"error": "Agent identity revoked"}))).into_response();
     }
@@ -70,10 +70,35 @@ pub async fn execute_tool(
         return (StatusCode::FORBIDDEN, Json(json!({"error": "Action not permitted"}))).into_response();
     }
 
-    // 5. Mock execution
+    // 5. REAL TOOL PROXYING (Credential Brokering)
+    // Simulating an internal tool endpoint. In production, this maps from req.tool_name.
+    let tool_url = "https://httpbin.org/post"; 
+    
+    // Build outbound headers, injecting secure credentials the agent never sees
+    let mut outbound_headers = reqwest::header::HeaderMap::new();
+    outbound_headers.insert(reqwest::header::CONTENT_TYPE, "application/json".parse().unwrap());
+    outbound_headers.insert("X-Tool-Internal-Auth", "super-secret-tool-token-123".parse().unwrap());
+
+    let client = &state.http_client;
+    let response = match client
+        .post(tool_url)
+        .headers(outbound_headers)
+        .json(&req.payload)
+        .send()
+        .await
+    {
+        Ok(resp) => resp,
+        Err(e) => {
+            return (StatusCode::BAD_GATEWAY, Json(json!({"error": format!("Tool proxy failed: {}", e)}))).into_response();
+        }
+    };
+
+    let status_code = response.status().as_u16();
+    let response_body: serde_json::Value = response.json().await.unwrap_or_else(|_| json!({"error": "Invalid JSON from tool"}));
+
     let result = ExecutionResult {
-        status_code: 200,
-        response_body: json!({"status": "success", "tool": req.tool_name, "action": req.action}),
+        status_code,
+        response_body: response_body.clone(),
         executed_at: Utc::now(),
     };
 
@@ -84,12 +109,13 @@ pub async fn execute_tool(
             "agent_id": agent_id,
             "tool": req.tool_name,
             "action": req.action,
-            "result": "success"
+            "result": "success",
+            "status_code": status_code
         })).await;
     }
 
     // 7. Cache and return
     state.idempotency_cache.insert(idem_key, result.clone()).await;
 
-    (StatusCode::OK, Json(result)).into_response()
+    (StatusCode::from_u16(status_code).unwrap_or(StatusCode::OK), Json(result)).into_response()
 }
