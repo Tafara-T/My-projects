@@ -48,18 +48,12 @@ pub async fn execute_tool(
         Err(_) => return (StatusCode::UNAUTHORIZED, Json(json!({"error": "Invalid agent_id"}))).into_response(),
     };
 
-    // 2. Check revocation
+    // 2. Check revocation FIRST (Fail fast)
     if state.revoked_identities.contains(&agent_id) {
         return (StatusCode::FORBIDDEN, Json(json!({"error": "Agent identity revoked"}))).into_response();
     }
 
-    // 3. Check idempotency
-    let idem_key = format!("{}:{}", agent_id, req.idempotency_key);
-    if let Some(cached_result) = state.idempotency_cache.get(&idem_key).await {
-        return (StatusCode::OK, Json(cached_result)).into_response();
-    }
-
-    // 4. Check policy
+    // 3. Check policy SECOND (Before idempotency, to prevent stale cache bypass)
     let cache_key = format!("{}:{}:{}", tenant_id, agent_id, req.tool_name);
     let policy = match state.policy_cache.get(&cache_key).await {
         Some(p) => p,
@@ -70,11 +64,50 @@ pub async fn execute_tool(
         return (StatusCode::FORBIDDEN, Json(json!({"error": "Action not permitted"}))).into_response();
     }
 
-    // 5. REAL TOOL PROXYING (Credential Brokering)
-    // Simulating an internal tool endpoint. In production, this maps from req.tool_name.
-    let tool_url = "https://httpbin.org/post"; 
+    // 4. Enforce Human Approval (P0 Fix)
+    if policy.requires_human_approval {
+        let approval_token = match req.approval_token.as_ref() {
+            Some(t) => t,
+            None => return (StatusCode::FORBIDDEN, Json(json!({"error": "Human approval token required"}))).into_response(),
+        };
+
+        let mut approval_validation = Validation::new(Algorithm::HS256);
+        approval_validation.validate_exp = true;
+        
+        let approval_data = match decode::<AgentClaims>(approval_token, &decoding_key, &approval_validation) {
+            Ok(data) => data,
+            Err(_) => return (StatusCode::FORBIDDEN, Json(json!({"error": "Invalid or expired approval token"}))).into_response(),
+        };
+
+        let approval_claims = approval_data.claims;
+        let token_jti = match Uuid::parse_str(&approval_claims.jti) {
+            Ok(id) => id,
+            Err(_) => return (StatusCode::FORBIDDEN, Json(json!({"error": "Invalid approval token JTI"}))).into_response(),
+        };
+
+        // Enforce single-use (moka contains_key is synchronous, no .await)
+        if state.consumed_jtis.contains_key(&token_jti) {
+            return (StatusCode::FORBIDDEN, Json(json!({"error": "Approval token already consumed"}))).into_response();
+        }
+
+        // Bind to request (simplified: jti must match idempotency_key)
+        if approval_claims.jti != req.idempotency_key.to_string() {
+            return (StatusCode::FORBIDDEN, Json(json!({"error": "Approval token not bound to this request"}))).into_response();
+        }
+
+        // Mark as consumed
+        state.consumed_jtis.insert(token_jti, ()).await;
+    }
+
+    // 5. Check idempotency THIRD (Now bound to policy version to prevent stale cache)
+    let idem_key = format!("{}:{}:v{}", agent_id, req.idempotency_key, policy.version);
+    if let Some(cached_result) = state.idempotency_cache.get(&idem_key).await {
+        return (StatusCode::OK, Json(cached_result)).into_response();
+    }
+
+    // 6. REAL TOOL PROXYING (Credential Brokering)
+    let tool_url = "http://127.0.0.1:8000/docs"; 
     
-    // Build outbound headers, injecting secure credentials the agent never sees
     let mut outbound_headers = reqwest::header::HeaderMap::new();
     outbound_headers.insert(reqwest::header::CONTENT_TYPE, "application/json".parse().unwrap());
     outbound_headers.insert("X-Tool-Internal-Auth", "super-secret-tool-token-123".parse().unwrap());
@@ -88,13 +121,19 @@ pub async fn execute_tool(
         .await
     {
         Ok(resp) => resp,
-        Err(e) => {
-            return (StatusCode::BAD_GATEWAY, Json(json!({"error": format!("Tool proxy failed: {}", e)}))).into_response();
-        }
+        Err(e) => return (StatusCode::BAD_GATEWAY, Json(json!({"error": format!("Tool proxy failed: {}", e)}))).into_response(),
     };
 
     let status_code = response.status().as_u16();
-    let response_body: serde_json::Value = response.json().await.unwrap_or_else(|_| json!({"error": "Invalid JSON from tool"}));
+    let mut response_body: serde_json::Value = response.json().await.unwrap_or_else(|_| json!({"error": "Invalid JSON from tool"}));
+
+    // P0 Fix: Sanitize response to prevent credential leakage (e.g., from httpbin echo)
+    if let Some(headers) = response_body.get_mut("headers") {
+        if let Some(headers_obj) = headers.as_object_mut() {
+            headers_obj.remove("X-Tool-Internal-Auth");
+            headers_obj.remove("Authorization");
+        }
+    }
 
     let result = ExecutionResult {
         status_code,
@@ -102,19 +141,22 @@ pub async fn execute_tool(
         executed_at: Utc::now(),
     };
 
-    // 6. Durable audit
+    // 7. Durable audit (P0 Fix: FAIL-CLOSED)
     if policy.requires_durable_audit {
-        let _ = state.audit_wal.write_event(&json!({
+        if let Err(e) = state.audit_wal.write_event(&json!({
             "tenant_id": tenant_id,
             "agent_id": agent_id,
             "tool": req.tool_name,
             "action": req.action,
             "result": "success",
             "status_code": status_code
-        })).await;
+        })).await {
+            tracing::error!("CRITICAL: Audit WAL write failed: {}", e);
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "Audit logging failed, execution aborted"}))).into_response();
+        }
     }
 
-    // 7. Cache and return
+    // 8. Cache and return
     state.idempotency_cache.insert(idem_key, result.clone()).await;
 
     (StatusCode::from_u16(status_code).unwrap_or(StatusCode::OK), Json(result)).into_response()

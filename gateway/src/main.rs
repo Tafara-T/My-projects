@@ -19,7 +19,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     tracing::info!("TCDP Rust Gateway starting...");
 
-    let audit_wal = audit_wal::AuditWal::new("/tmp/tafara_audit.wal").await?;
+        // Replace the old audit_wal initialization with this:
+    let audit_wal = Arc::new(audit_wal::AuditWal::new(std::path::PathBuf::from("/tmp/tafara_audit.wal")));
     let decoding_key = DecodingKey::from_secret(b"placeholder_secret_for_v01");
 
     let state = state::GatewayState {
@@ -28,7 +29,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         policy_cache: Arc::new(moka::future::Cache::new(10_000)),
         consumed_jtis: Arc::new(moka::future::Cache::new(10_000)),
         idempotency_cache: Arc::new(moka::future::Cache::new(10_000)),
-        audit_wal: Arc::new(audit_wal),
+        audit_wal,
         http_client: reqwest::Client::builder().timeout(std::time::Duration::from_secs(5)).build()?,
     };
 
