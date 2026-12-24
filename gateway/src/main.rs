@@ -19,8 +19,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let jwt_secret = env::var("TCDP_JWT_SECRET")
         .unwrap_or_else(|_| "placeholder_secret_for_v01".to_string());
 
-    // FIX: Do not wrap in Arc. GatewayState is Clone.
-    let state = GatewayState::new(jwt_secret);
+    // NEW: Load rate limit from environment (default: 100 requests/minute)
+    let rate_limit_per_minute: u32 = env::var("RATE_LIMIT_PER_MINUTE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(100);
+
+    tracing::info!("Rate limit configured: {} requests/minute per tenant", rate_limit_per_minute);
+
+    let state = GatewayState::new(jwt_secret, rate_limit_per_minute);
 
     let nats_state = state.clone();
     let nats_url = env::var("NATS_URL").unwrap_or_else(|_| "nats://localhost:4222".to_string());
@@ -32,7 +39,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let app = axum::Router::new()
         .route("/agent/execute", axum::routing::post(execute_tool))
-        .with_state(state); // FIX: Pass by value
+        .with_state(state);
 
     let port = env::var("PORT").unwrap_or_else(|_| "3000".to_string());
     let addr = format!("0.0.0.0:{}", port);

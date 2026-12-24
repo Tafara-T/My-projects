@@ -1,3 +1,4 @@
+use governor::clock::{Clock, QuantaClock};
 use axum::{
     extract::State,
     http::{header, HeaderMap, StatusCode},
@@ -46,6 +47,21 @@ pub async fn execute_tool(
         Ok(id) => id,
         Err(_) => return (StatusCode::UNAUTHORIZED, Json(json!({"error": "Invalid agent_id"}))).into_response(),
     };
+
+    // NEW: Per-tenant rate limiting check
+    let rate_limit_key = tenant_id.to_string();
+    if let Err(not_until) = state.rate_limiter.check_key(&rate_limit_key) {
+        let wait_secs = not_until.wait_time_from(QuantaClock::default().now()).as_secs();
+        tracing::warn!("Rate limit exceeded for tenant {}", tenant_id);
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            [(header::RETRY_AFTER, wait_secs.to_string())],
+            Json(json!({
+                "error": "Rate limit exceeded",
+                "retry_after_seconds": wait_secs
+            }))
+        ).into_response();
+    }
 
     let revoke_key = format!("{}:{}", tenant_id, agent_id);
     if state.revoked_identities.contains(&revoke_key) {
@@ -104,7 +120,6 @@ pub async fn execute_tool(
         return (StatusCode::OK, Json(cached_result)).into_response();
     }
 
-    // F3 FIX: Look up tool configuration from registry
     let tool_config = match state.tool_registry.get(&req.tool_name) {
         Some(config) => config.clone(),
         None => return (StatusCode::NOT_FOUND, Json(json!({"error": "Tool not configured in registry"}))).into_response(),
@@ -113,7 +128,6 @@ pub async fn execute_tool(
     let mut outbound_headers = reqwest::header::HeaderMap::new();
     outbound_headers.insert(reqwest::header::CONTENT_TYPE, "application/json".parse().unwrap());
     
-    // FIX: Iterate by reference to avoid moving the HashMap
     for (key, value) in &tool_config.headers_to_inject {
         if let Ok(header_value) = value.parse() {
             if let Ok(header_name) = key.parse::<reqwest::header::HeaderName>() {
@@ -137,10 +151,8 @@ pub async fn execute_tool(
     let status_code = response.status().as_u16();
     let mut response_body: serde_json::Value = response.json().await.unwrap_or_else(|_| json!({"error": "Invalid JSON from tool"}));
 
-    // Sanitize response to prevent credential leakage
     if let Some(headers) = response_body.get_mut("headers") {
         if let Some(headers_obj) = headers.as_object_mut() {
-            // FIX: Now we can safely iterate over the keys again
             for key in tool_config.headers_to_inject.keys() {
                 headers_obj.remove(key);
             }

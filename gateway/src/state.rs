@@ -1,7 +1,9 @@
 use dashmap::DashMap;
 use dashmap::DashSet;
+use governor::{Quota, RateLimiter, clock::DefaultClock, state::keyed::DefaultKeyedStateStore};
 use moka::future::Cache;
 use std::collections::HashMap;
+use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use crate::audit_wal::AuditWal;
@@ -13,6 +15,9 @@ pub struct ToolConfig {
     pub headers_to_inject: HashMap<String, String>,
 }
 
+// K=String, S=DefaultKeyedStateStore<String>, C=DefaultClock
+pub type TenantRateLimiter = RateLimiter<String, DefaultKeyedStateStore<String>, DefaultClock>;
+
 #[derive(Clone)]
 pub struct GatewayState {
     pub policy_cache: Arc<Cache<String, Policy>>,
@@ -23,10 +28,11 @@ pub struct GatewayState {
     pub audit_wal: Arc<AuditWal>,
     pub jwt_secret: String,
     pub tool_registry: Arc<DashMap<String, ToolConfig>>,
+    pub rate_limiter: Arc<TenantRateLimiter>,
 }
 
 impl GatewayState {
-    pub fn new(jwt_secret: String) -> Self {
+    pub fn new(jwt_secret: String, rate_limit_per_minute: u32) -> Self {
         let registry = DashMap::new();
         let mut headers = HashMap::new();
         headers.insert("X-Tool-Internal-Auth".to_string(), "super-secret-tool-token-123".to_string());
@@ -34,11 +40,15 @@ impl GatewayState {
         registry.insert(
             "test_tool".to_string(),
             ToolConfig {
-                // Reverted to localhost for host network mode
                 target_url: "http://127.0.0.1:8000/docs".to_string(),
                 headers_to_inject: headers,
             },
         );
+
+        let quota = Quota::per_minute(NonZeroU32::new(rate_limit_per_minute).unwrap())
+            .allow_burst(NonZeroU32::new(rate_limit_per_minute).unwrap());
+        
+        let rate_limiter = RateLimiter::keyed(quota);
 
         Self {
             policy_cache: Arc::new(Cache::new(1000)),
@@ -49,6 +59,7 @@ impl GatewayState {
             audit_wal: Arc::new(AuditWal::new(std::path::PathBuf::from("./data/audit.wal"))),
             jwt_secret,
             tool_registry: Arc::new(registry),
+            rate_limiter: Arc::new(rate_limiter),
         }
     }
 }
