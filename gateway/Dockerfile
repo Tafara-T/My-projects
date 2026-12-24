@@ -1,20 +1,43 @@
-# Stage 1: Build
-FROM rust:1.77-alpine AS builder
+# Multi-stage build for TCDP Rust Gateway
+
+# Stage 1: Builder (using latest stable Rust to match local Cargo.lock)
+FROM rust:latest AS builder
+
 WORKDIR /app
-# Install musl-tools for static linking
-RUN apk add --no-cache musl-dev
+
+# Copy dependency manifests first (for better layer caching)
 COPY Cargo.toml Cargo.lock ./
-# Build dependencies first for caching
-RUN mkdir src && echo "fn main() {}" > src/main.rs && cargo build --release
-# Copy actual source and build
+
+# Create a dummy main.rs to build dependencies
+RUN mkdir src && echo "fn main() {}" > src/main.rs
+RUN cargo build --release
+
+# Copy actual source code and build
 COPY src ./src
 RUN touch src/main.rs && cargo build --release
 
-# Stage 2: Runtime (Distroless/Alpine minimal)
-FROM alpine:3.19
-RUN apk add --no-cache ca-certificates
+# Stage 2: Runtime
+FROM debian:bookworm-slim
+
+RUN apt-get update && apt-get install -y \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
+
+# Copy the binary from builder
 COPY --from=builder /app/target/release/tafara-gateway /app/tafara-gateway
-# Run as non-root user
-USER 1000:1000
-ENTRYPOINT ["/app/tafara-gateway"]
+
+# Create data directory for audit WAL
+RUN mkdir -p /app/data
+
+# Expose the gateway port
+EXPOSE 3000
+
+# Set environment variables
+ENV RUST_LOG=info
+ENV PORT=3000
+ENV NATS_URL=nats://nats:4222
+
+# Run the binary
+CMD ["/app/tafara-gateway"]

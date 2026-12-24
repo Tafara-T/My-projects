@@ -2,7 +2,8 @@ version: '3.8'
 
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:15-alpine
+    container_name: tafara-postgres
     environment:
       POSTGRES_USER: tafara
       POSTGRES_PASSWORD: tafara_dev_password
@@ -10,7 +11,7 @@ services:
     ports:
       - "5432:5432"
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - postgres_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U tafara"]
       interval: 5s
@@ -19,13 +20,37 @@ services:
 
   nats:
     image: nats:2.10-alpine
+    container_name: tafara-nats
     ports:
-      - "4222:4222" # Client connections
-      - "8222:8222" # Monitoring
-    command: ["-js", "-sd", "/var/lib/nats"] # Enable JetStream
+      - "4222:4222"
+      - "8222:8222"
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:8222/healthz"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  gateway:
+    build:
+      context: ../gateway
+      dockerfile: Dockerfile
+    container_name: tafara-gateway
+    ports:
+      - "3000:3000"
+    environment:
+      - RUST_LOG=info
+      - PORT=3000
+      - NATS_URL=nats://nats:4222
+      - TCDP_JWT_SECRET=placeholder_secret_for_v01
+    extra_hosts:
+      - "host.docker.internal:host-gateway" # FIX: Allows container to reach host machine
+    depends_on:
+      nats:
+        condition: service_healthy
     volumes:
-      - natsdata:/var/lib/nats
+      - gateway_audit_data:/app/data
+    restart: unless-stopped
 
 volumes:
-  pgdata:
-  natsdata:
+  postgres_data:
+  gateway_audit_data:

@@ -27,14 +27,14 @@ pub struct GatewayState {
 
 impl GatewayState {
     pub fn new(jwt_secret: String) -> Self {
-        // F3 FIX: Initialize with a safe, configurable default tool registry
-        let registry = DashMap::new(); // FIX: Removed 'mut'
+        let registry = DashMap::new();
         let mut headers = HashMap::new();
         headers.insert("X-Tool-Internal-Auth".to_string(), "super-secret-tool-token-123".to_string());
         
         registry.insert(
             "test_tool".to_string(),
             ToolConfig {
+                // Reverted to localhost for host network mode
                 target_url: "http://127.0.0.1:8000/docs".to_string(),
                 headers_to_inject: headers,
             },
