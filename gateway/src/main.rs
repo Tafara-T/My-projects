@@ -1,50 +1,44 @@
-mod models;
-mod state;
+use std::env;
+use tracing_subscriber;
+
+use crate::handlers::execute_tool;
+use crate::services::nats_service::start_nats_subscriber;
+use crate::state::GatewayState;
+
 mod audit_wal;
 mod handlers;
+mod models;
 mod services;
-
-use axum::{routing::post, Router, extract::DefaultBodyLimit};
-use jsonwebtoken::DecodingKey;
-use std::sync::Arc;
-use tower_http::limit::RequestBodyLimitLayer;
-use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
+mod state;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    tracing_subscriber::registry()
-        .with(tracing_subscriber::EnvFilter::new("info"))
-        .with(tracing_subscriber::fmt::layer().json())
-        .init();
-
+    tracing_subscriber::fmt::init();
     tracing::info!("TCDP Rust Gateway starting...");
 
-        // Replace the old audit_wal initialization with this:
-    let audit_wal = Arc::new(audit_wal::AuditWal::new(std::path::PathBuf::from("/tmp/tafara_audit.wal")));
-    let decoding_key = DecodingKey::from_secret(b"placeholder_secret_for_v01");
+    let jwt_secret = env::var("TCDP_JWT_SECRET")
+        .unwrap_or_else(|_| "placeholder_secret_for_v01".to_string());
 
-    let state = state::GatewayState {
-        jwt_decoding_key: Arc::new(decoding_key),
-        revoked_identities: Arc::new(dashmap::DashSet::new()),
-        policy_cache: Arc::new(moka::future::Cache::new(10_000)),
-        consumed_jtis: Arc::new(moka::future::Cache::new(10_000)),
-        idempotency_cache: Arc::new(moka::future::Cache::new(10_000)),
-        audit_wal,
-        http_client: reqwest::Client::builder().timeout(std::time::Duration::from_secs(5)).build()?,
-    };
+    // FIX: Do not wrap in Arc. GatewayState is Clone.
+    let state = GatewayState::new(jwt_secret);
 
-    // Start NATS Subscriber in the background
-    let nats_subscriber = services::nats_service::NatsSubscriber::new(state.clone());
-    nats_subscriber.start().await?;
+    let nats_state = state.clone();
+    let nats_url = env::var("NATS_URL").unwrap_or_else(|_| "nats://localhost:4222".to_string());
+    tokio::spawn(async move {
+        if let Err(e) = start_nats_subscriber(nats_state, &nats_url).await {
+            tracing::error!("NATS subscriber failed: {}", e);
+        }
+    });
 
-    let app = Router::new()
-        .route("/agent/execute", post(handlers::execute_tool))
-        .with_state(state)
-        .layer(DefaultBodyLimit::max(1024 * 50))
-        .layer(RequestBodyLimitLayer::new(1024 * 50));
+    let app = axum::Router::new()
+        .route("/agent/execute", axum::routing::post(execute_tool))
+        .with_state(state); // FIX: Pass by value
 
-    let listener = tokio::net::TcpListener::bind("0.0.0.0:3000").await?;
-    tracing::info!("Gateway listening on 0.0.0.0:3000");
+    let port = env::var("PORT").unwrap_or_else(|_| "3000".to_string());
+    let addr = format!("0.0.0.0:{}", port);
+    tracing::info!("Gateway listening on {}", addr);
+
+    let listener = tokio::net::TcpListener::bind(&addr).await?;
     axum::serve(listener, app).await?;
 
     Ok(())

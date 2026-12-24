@@ -1,20 +1,54 @@
-use std::sync::Arc;
+use dashmap::DashMap;
 use dashmap::DashSet;
 use moka::future::Cache;
-use jsonwebtoken::DecodingKey;
-use reqwest::Client;
+use std::collections::HashMap;
+use std::sync::Arc;
 
-use crate::models::{CachedPolicy, ExecutionResult};
 use crate::audit_wal::AuditWal;
+use crate::models::{ExecutionResult, Policy};
 
-#[allow(dead_code)]
+#[derive(Clone, Debug)]
+pub struct ToolConfig {
+    pub target_url: String,
+    pub headers_to_inject: HashMap<String, String>,
+}
+
 #[derive(Clone)]
 pub struct GatewayState {
-    pub jwt_decoding_key: Arc<DecodingKey>,
-    pub revoked_identities: Arc<DashSet<uuid::Uuid>>,
-    pub policy_cache: Arc<Cache<String, CachedPolicy>>,
-    pub consumed_jtis: Arc<Cache<uuid::Uuid, ()>>,
+    pub policy_cache: Arc<Cache<String, Policy>>,
     pub idempotency_cache: Arc<Cache<String, ExecutionResult>>,
+    pub consumed_jtis: Arc<Cache<String, ()>>,
+    pub revoked_identities: Arc<DashSet<String>>,
+    pub http_client: reqwest::Client,
     pub audit_wal: Arc<AuditWal>,
-    pub http_client: Client,
+    pub jwt_secret: String,
+    pub tool_registry: Arc<DashMap<String, ToolConfig>>,
+}
+
+impl GatewayState {
+    pub fn new(jwt_secret: String) -> Self {
+        // F3 FIX: Initialize with a safe, configurable default tool registry
+        let registry = DashMap::new(); // FIX: Removed 'mut'
+        let mut headers = HashMap::new();
+        headers.insert("X-Tool-Internal-Auth".to_string(), "super-secret-tool-token-123".to_string());
+        
+        registry.insert(
+            "test_tool".to_string(),
+            ToolConfig {
+                target_url: "http://127.0.0.1:8000/docs".to_string(),
+                headers_to_inject: headers,
+            },
+        );
+
+        Self {
+            policy_cache: Arc::new(Cache::new(1000)),
+            idempotency_cache: Arc::new(Cache::new(10000)),
+            consumed_jtis: Arc::new(Cache::new(10000)),
+            revoked_identities: Arc::new(DashSet::new()),
+            http_client: reqwest::Client::new(),
+            audit_wal: Arc::new(AuditWal::new(std::path::PathBuf::from("./data/audit.wal"))),
+            jwt_secret,
+            tool_registry: Arc::new(registry),
+        }
+    }
 }

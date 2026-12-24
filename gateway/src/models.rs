@@ -3,24 +3,33 @@ use uuid::Uuid;
 use chrono::{DateTime, Utc};
 
 #[allow(dead_code)]
-#[derive(Debug, Deserialize)]
-pub struct AgentExecutionRequest {
-    pub tool_name: String,
-    pub action: String,
-    pub payload: serde_json::Value,
-    pub idempotency_key: Uuid,
-    #[serde(default)]
-    pub approval_token: Option<String>,
-}
-
-#[allow(dead_code)]
 #[derive(Debug, Deserialize, Serialize)]
 pub struct AgentClaims {
     pub sub: String,
     pub tenant_id: String,
     pub jti: String,
-    pub exp: usize,
-    pub iat: usize,
+    pub iat: i64,
+    pub exp: i64,
+}
+
+// F2 FIX: Dedicated struct for approval tokens
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ApprovalClaims {
+    pub jti: String,
+    pub tenant_id: String,
+    pub agent_id: String,
+    pub action: String,
+    pub payload_hash: String,
+    pub exp: i64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct AgentExecutionRequest {
+    pub tool_name: String,
+    pub action: String,
+    pub payload: serde_json::Value,
+    pub idempotency_key: String,
+    pub approval_token: Option<String>, // F2: Added for human-in-the-loop
 }
 
 #[allow(dead_code)]
@@ -33,11 +42,25 @@ pub struct CachedPolicy {
     pub version: u64,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ExecutionResult {
     pub status_code: u16,
     pub response_body: serde_json::Value,
-    pub executed_at: DateTime<Utc>,
+    pub executed_at: chrono::DateTime<chrono::Utc>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct Policy {
+    pub version: i64,
+    pub msg_type: String,
+    pub tenant_id: String,
+    pub identity_id: String,
+    pub resource_type: Option<String>,
+    pub resource_name: Option<String>,
+    pub allowed_actions: Vec<String>,
+    pub requires_human_approval: bool,
+    pub requires_durable_audit: bool,
+    pub valid_until: Option<String>,
 }
 
 #[allow(dead_code)]
