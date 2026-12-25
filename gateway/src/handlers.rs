@@ -87,7 +87,8 @@ pub async fn execute_tool(
         let mut approval_validation = Validation::new(Algorithm::HS256);
         approval_validation.validate_exp = true;
         
-        let approval_data = match decode::<ApprovalClaims>(approval_token, &decoding_key, &approval_validation) {
+        let approval_decoding_key = DecodingKey::from_secret(state.approval_secret.as_bytes());
+        let approval_data = match decode::<ApprovalClaims>(approval_token, &approval_decoding_key, &approval_validation) {
             Ok(data) => data,
             Err(_) => return (StatusCode::FORBIDDEN, Json(json!({"error": "Invalid or expired approval token"}))).into_response(),
         };
@@ -108,11 +109,11 @@ pub async fn execute_tool(
             return (StatusCode::FORBIDDEN, Json(json!({"error": "Approval token payload hash mismatch"}))).into_response();
         }
 
-        if state.consumed_jtis.contains_key(&approval_claims.jti) {
+        // F3 FIX: Atomic check-and-insert using DashSet to prevent race conditions
+        // insert() returns true if the value was newly inserted, false if it already existed.
+        if !state.consumed_jtis.insert(approval_claims.jti.clone()) {
             return (StatusCode::FORBIDDEN, Json(json!({"error": "Approval token already consumed"}))).into_response();
         }
-
-        state.consumed_jtis.insert(approval_claims.jti.clone(), ()).await;
     }
 
     let idem_key = format!("{}:{}:v{}", agent_id, req.idempotency_key, policy.version);

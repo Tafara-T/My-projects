@@ -9,7 +9,7 @@ from datetime import datetime, timezone, timedelta
 GATEWAY_URL = "http://127.0.0.1:3000/agent/execute"
 NATS_URL = "nats://localhost:4222"
 NATS_SUBJECT = "tafara.policy.update.3fcf2c02-5151-4460-a3f9-ed12376ac79a"
-AGENT_SECRET = b"placeholder_secret_for_v01"
+AGENT_SECRET = b"mysecret32byteslongkey123456"
 AGENT_ID = "89d56fc9-e50d-4599-a3c4-563ad5c03dce"
 TENANT_ID = "3fcf2c02-5151-4460-a3f9-ed12376ac79a"
 

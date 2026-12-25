@@ -62,7 +62,8 @@ async def decide_approval(
             tenant_id=str(approval.tenant_id),
             identity_id=str(approval.agent_id),
             resource_type="approval_granted",
-            resource_name=str(request_id),
+            # F5 FIX: Align resource_name with Gateway's cache lookup key format
+                resource_name=f"{tenant_id}:{agent_id}:{tool_name}",
             policy_data={
                 "allowed_actions": [approval.requested_action],
                 "requires_human_approval": False,
@@ -79,13 +80,16 @@ async def decide_approval(
             version=1
         )
 
+    # F4 FIX: Extract secure header identity before the update
+    approver_id = request.headers.get("X-Approver-Id", "unknown")
+
     # 3. Update the database record
     update_stmt = (
         update(ApprovalRequest)
         .where(ApprovalRequest.id == request_id)
         .values(
             status=new_status,
-            approved_by=decision_req.approved_by,
+            approved_by=approver_id,
             approved_at=func.now()
         )
     )

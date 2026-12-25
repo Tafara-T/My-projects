@@ -17,7 +17,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!("TCDP Rust Gateway starting...");
 
     let jwt_secret = env::var("TCDP_JWT_SECRET")
-        .unwrap_or_else(|_| "placeholder_secret_for_v01".to_string());
+        .expect("F1 FIX: TCDP_JWT_SECRET environment variable must be set");
+    
+    let approval_secret = env::var("APPROVAL_TOKEN_SECRET")
+        .expect("F3 FIX: APPROVAL_TOKEN_SECRET environment variable must be set");
 
     // NEW: Load rate limit from environment (default: 100 requests/minute)
     let rate_limit_per_minute: u32 = env::var("RATE_LIMIT_PER_MINUTE")
@@ -27,7 +30,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     tracing::info!("Rate limit configured: {} requests/minute per tenant", rate_limit_per_minute);
 
-    let state = GatewayState::new(jwt_secret, rate_limit_per_minute);
+    let state = GatewayState::new(jwt_secret, approval_secret, rate_limit_per_minute);
 
     let nats_state = state.clone();
     let nats_url = env::var("NATS_URL").unwrap_or_else(|_| "nats://localhost:4222".to_string());
