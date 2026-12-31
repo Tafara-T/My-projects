@@ -1,19 +1,17 @@
-version: '3.8'
-
 services:
   postgres:
     image: postgres:15-alpine
     container_name: tafara-postgres
     environment:
-      POSTGRES_USER: tafara
-      POSTGRES_PASSWORD: tafara_dev_password
-      POSTGRES_DB: tafara_v01
+      POSTGRES_USER: ${POSTGRES_USER:-tafara}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the runtime environment}
+      POSTGRES_DB: ${POSTGRES_DB:-tafara_v01}
     ports:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U tafara"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-tafara}"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -38,12 +36,13 @@ services:
     ports:
       - "3000:3000"
     environment:
-      - RUST_LOG=info
-      - PORT=3000
-      - NATS_URL=nats://nats:4222
-      - TCDP_JWT_SECRET=placeholder_secret_for_v01
+      RUST_LOG: info
+      PORT: "3000"
+      NATS_URL: nats://nats:4222
+      CONTROL_PLANE_SECRET: ${CONTROL_PLANE_SECRET:?Set CONTROL_PLANE_SECRET in the runtime environment}
+      TCDP_JWT_SECRET: ${TCDP_JWT_SECRET:?Set TCDP_JWT_SECRET in the runtime environment}
     extra_hosts:
-      - "host.docker.internal:host-gateway" # FIX: Allows container to reach host machine
+      - "host.docker.internal:host-gateway"
     depends_on:
       nats:
         condition: service_healthy
