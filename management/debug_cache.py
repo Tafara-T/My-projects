@@ -1,4 +1,5 @@
 import asyncio
+import os
 import requests
 import jwt
 import uuid
@@ -6,12 +7,14 @@ import time
 import nats
 from datetime import datetime, timezone, timedelta
 
-GATEWAY_URL = "http://127.0.0.1:3000/agent/execute"
-NATS_URL = "nats://localhost:4222"
-NATS_SUBJECT = "tafara.policy.update.3fcf2c02-5151-4460-a3f9-ed12376ac79a"
-AGENT_SECRET = b"mysecret32byteslongkey123456"
-AGENT_ID = "89d56fc9-e50d-4599-a3c4-563ad5c03dce"
-TENANT_ID = "3fcf2c02-5151-4460-a3f9-ed12376ac79a"
+GATEWAY_URL = os.getenv("TCDP_GATEWAY_URL", "http://127.0.0.1:3000/agent/execute")
+NATS_URL = os.getenv("NATS_URL", "nats://localhost:4222")
+TENANT_ID = os.environ["TCDP_TEST_TENANT_ID"]
+AGENT_ID = os.environ["TCDP_TEST_AGENT_ID"]
+NATS_SUBJECT = f"tafara.policy.update.{TENANT_ID}"
+AGENT_SECRET = os.environ["TCDP_TEST_AGENT_SECRET"].encode("utf-8")
+
+
 
 async def setup_policy_cache():
     print("[SETUP] Publishing policy update to populate cache...")
@@ -31,7 +34,7 @@ async def setup_policy_cache():
         }
     }
     claims = {"jti": str(uuid.uuid4()), "iat": int(time.time()), "exp": int(time.time())+300, "iss": "tafara-control-plane", "data": policy_payload}
-    signed_jwt = jwt.encode(claims, b"tafara-nats-control-plane-shared-secret-v01", algorithm="HS256")
+    signed_jwt = jwt.encode(claims, os.environ["CONTROL_PLANE_SECRET"].encode("utf-8"), algorithm="HS256")
     await nc.publish(NATS_SUBJECT, signed_jwt.encode('utf-8'))
     await nc.drain()
     await asyncio.sleep(1)

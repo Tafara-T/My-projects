@@ -1,24 +1,25 @@
 use crate::models::{ControlPlaneClaims, MessageType, Policy};
 use crate::state::GatewayState;
-use futures::StreamExt; // FIX: Use futures crate
+use futures::StreamExt;
+use std::env;
 use tracing;
 
 pub async fn start_nats_subscriber(
-    state: GatewayState, // FIX: Take by value (it's Clone)
+    state: GatewayState,
     nats_url: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let secret = env::var("CONTROL_PLANE_SECRET")
+        .map_err(|_| "CONTROL_PLANE_SECRET environment variable must be set")?;
     tracing::info!("Connecting to NATS for policy updates...");
     let client = async_nats::connect(nats_url).await?;
     tracing::info!("Successfully connected to NATS subscriber");
-    
+
     let mut sub = client.subscribe("tafara.policy.>").await?;
     tracing::info!("Subscribed to tafara.policy.>");
 
     while let Some(msg) = sub.next().await {
         let payload_str = String::from_utf8_lossy(&msg.payload);
-        
-        let secret = b"tafara-nats-control-plane-shared-secret-v01";
-        let decoding_key = jsonwebtoken::DecodingKey::from_secret(secret);
+        let decoding_key = jsonwebtoken::DecodingKey::from_secret(secret.as_bytes());
         let mut validation = jsonwebtoken::Validation::new(jsonwebtoken::Algorithm::HS256);
         validation.validate_exp = true;
 
@@ -32,23 +33,22 @@ pub async fn start_nats_subscriber(
 
         let msg_data = token_data.claims.data;
 
-        if msg_data.msg_type == MessageType::RevokeIdentity { 
+        if msg_data.msg_type == MessageType::RevokeIdentity {
             let revoke_key = format!("{}:{}", msg_data.tenant_id, msg_data.identity_id);
             state.revoked_identities.insert(revoke_key);
             tracing::info!("Added identity {} to revocation set", msg_data.identity_id);
-            continue; 
+            continue;
         }
 
         if msg_data.msg_type == MessageType::Update {
             if let Some(policy_data) = msg_data.policy {
                 let cache_key = format!("{}:{}:{}", msg_data.tenant_id, msg_data.identity_id, msg_data.resource_name.clone().unwrap_or_default());
-                
                 let full_policy = Policy {
                     version: msg_data.version as i64,
                     msg_type: "UPDATE".to_string(),
                     tenant_id: msg_data.tenant_id.to_string(),
                     identity_id: msg_data.identity_id.to_string(),
-                    resource_type: msg_data.resource_type.map(|r| r.to_string()), 
+                    resource_type: msg_data.resource_type.map(|r| r.to_string()),
                     resource_name: msg_data.resource_name.map(|r| r.to_string()),
                     allowed_actions: policy_data.allowed_actions,
                     requires_human_approval: policy_data.requires_human_approval,
