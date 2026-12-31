@@ -89,7 +89,7 @@ async def test_3_revoked_identity():
         "identity_id": AGENT_ID
     }
     claims = {"jti": str(uuid.uuid4()), "iat": int(time.time()), "exp": int(time.time())+300, "iss": "tafara-control-plane", "data": revoke_payload}
-    signed_jwt = jwt.encode(claims, b"tafara-nats-control-plane-shared-secret-v01", algorithm="HS256")
+    signed_jwt = jwt.encode(claims, os.environ["CONTROL_PLANE_SECRET"].encode("utf-8"), algorithm="HS256")
     await nc.publish(revoke_subject, signed_jwt.encode('utf-8'))
     await nc.drain()
     await asyncio.sleep(1)
