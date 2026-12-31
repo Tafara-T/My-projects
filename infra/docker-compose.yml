@@ -40,6 +40,7 @@ services:
       PORT: "3000"
       NATS_URL: nats://nats:4222
       CONTROL_PLANE_SECRET: ${CONTROL_PLANE_SECRET:?Set CONTROL_PLANE_SECRET in the runtime environment}
+      APPROVAL_TOKEN_SECRET: ${APPROVAL_TOKEN_SECRET:?Set APPROVAL_TOKEN_SECRET in the runtime environment}
       TCDP_JWT_SECRET: ${TCDP_JWT_SECRET:?Set TCDP_JWT_SECRET in the runtime environment}
     extra_hosts:
       - "host.docker.internal:host-gateway"
